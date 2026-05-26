@@ -397,10 +397,36 @@ GET    /admin/analytics/overview
 - Subscriptions management
 - Subscription plans management
 ---
-## 8. Google Cloud Storage Structure
+## 8. File Storage
+
+### 8.1 Storage Abstraction Layer
+All file operations go through a single `StorageService` interface in the backend. The active provider is selected via the `STORAGE_PROVIDER` environment variable. Swapping providers requires only a config change — no application code changes.
 
 ```
-rehlati-storage/
+STORAGE_PROVIDER=gcs    # default — Google Cloud Storage
+STORAGE_PROVIDER=local  # local filesystem (VPS deployments)
+```
+
+**Interface contract** (`IStorageService`):
+| Method | Description |
+|---|---|
+| `upload(file, path)` | Store a file and return its public URL |
+| `delete(path)` | Remove a file by its storage path |
+| `getUrl(path)` | Return the public-accessible URL for a path |
+
+**Implementations:**
+| Class | Provider | When used |
+|---|---|---|
+| `GcsStorageService` | Google Cloud Storage | Default; cloud/managed deployments |
+| `LocalStorageService` | Server filesystem | VPS deployments; served via `/static` route |
+
+> **Note:** Google Firebase Cloud Messaging (FCM) is used for push notifications regardless of which storage provider is active. Switching to local storage does not affect notifications.
+
+### 8.2 Directory Structure
+The same logical folder structure is used by both providers:
+
+```
+{storage_root}/
 ├── profiles/
 │   └── {user_id}/photo.jpg
 ├── buses/
@@ -415,7 +441,29 @@ rehlati-storage/
         └── photo_2.jpg
 ```
 
-All uploads go through the Node.js backend (not direct from client). Backend generates a signed URL or handles the multipart upload and stores the GCS URL in the database.
+- **GCS:** `storage_root` = GCS bucket name (`rehlati-storage`)
+- **Local:** `storage_root` = configurable path on the server (e.g. `/var/rehlati/storage`), exposed publicly at `/static`
+
+### 8.3 Upload Flow
+All uploads go through the Node.js backend (never direct from the client). The backend passes the file to `StorageService.upload()`, receives the URL, and persists it in the database. The URL format differs per provider but is treated as an opaque string by the rest of the system.
+
+### 8.4 Backend File Structure
+
+```
+src/
+└── services/
+    └── storage/
+        ├── IStorageService.js       — interface / base class
+        ├── GcsStorageService.js     — Google Cloud Storage implementation
+        ├── LocalStorageService.js   — local filesystem implementation
+        └── index.js                 — factory: reads STORAGE_PROVIDER and exports active instance
+```
+
+Import everywhere as:
+```js
+const storage = require('./services/storage');
+storage.upload(file, path);
+```
 ---
 ## 9. Real-time (Socket.io)
 Events used in v1:
